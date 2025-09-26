@@ -12,7 +12,7 @@ import omni.kit.app
 import omni.timeline
 
 event_dispatcher = carb.eventdispatcher.get_eventdispatcher_interface()
-settings = carb.settings.get_settings()
+dms = carb.settings.get_settings()
 
 # Event to send
 EVT_ASSIGN_PRINTER = "EVT_ASSIGN_PRINTER"
@@ -35,6 +35,7 @@ EVT_AVAILABLE_AGV = "EVT_AVAILABLE_AGV"
 
 class AGV:
     def __init__(self, agv_id, manager):
+        """Initialize AGV object with ID, manager reference, and default attributes."""
         self._stage = omni.usd.get_context().get_stage()
         self.agv_id = agv_id
         self.status = "idle"  # idle, busy, breakdown
@@ -52,16 +53,18 @@ class AGV:
         self._manager = manager  # Reference to AGVManager for time data
 
     def pick_up_pallet(self, pallet_id):
+        """Simulate picking up a pallet, with a 3-second delay, and update status."""
         time.sleep(3)
         self._log(f"AGV_{self.agv_id} picked up the pallet_{pallet_id}")
         self.has_pallet = pallet_id
 
     def drop_pallet(self, pallet_id):
+        """Simulate dropping a pallet, with a 3-second delay, and update status."""
         time.sleep(3)
         self._log(f"AGV_{self.agv_id} dropped the pallet_{pallet_id}")
 
     def move_to_target(self, prim_path, delta_time: float = 1/60.0):
-        """Move AGV to the specified prim path."""
+        """Move AGV to the specified prim path, checking distance and updating position."""
         if prim_path is None:
             self._log(f"[ERROR] move_to_target called with None prim_path")
             return False
@@ -97,12 +100,14 @@ class AGV:
         return False
 
     def _get_world_translate(self, prim) -> Gf.Vec3d:
+        """Get the world translation of a prim."""
         if not prim or not prim.IsValid():
             return Gf.Vec3d(0, 0, 0)
         xform = omni.usd.get_world_transform_matrix(prim)
         return xform.ExtractTranslation()
 
     def _world_to_local(self, parent_prim, world_pos: Gf.Vec3d) -> Gf.Vec3d:
+        """Convert world position to local position relative to a parent prim."""
         if not parent_prim or not parent_prim.IsValid():
             return world_pos
         parent_xform = omni.usd.get_world_transform_matrix(parent_prim)
@@ -110,6 +115,7 @@ class AGV:
         return parent_xform_inv.Transform(world_pos)
 
     def _set_local_translate(self, pos: Gf.Vec3d):
+        """Set the local translation of the AGV prim."""
         if not self.prim or not self.prim.IsValid():
             self._log("Invalid AGV prim")
             return
@@ -127,6 +133,7 @@ class AGV:
             #omni.kit.app.get_app().update()
 
     def _log(self, message: str):
+        """Log a message with simulation time."""
         print(f"{simulation_time(self._manager)} [AGV]: {message}")
 
 class AGVManager(BehaviorScript):
@@ -137,10 +144,11 @@ class AGVManager(BehaviorScript):
     ]
 
     def on_init(self):
+        """Initialize the AGVManager, set up observers, and initialize AGV object."""
         self._stage = omni.usd.get_context().get_stage()
         create_exposed_variables(self.prim, EXPOSED_ATTR_NS, self.BEHAVIOR_NS, self.VARIABLES_TO_EXPOSE)
         self.agv_id = self._retrieve_exposed_value("agv_id")
-        settings.set(f"simulation/available_agv/{self.agv_id}", self.agv_id)
+        dms.set(f"simulation/available_agv/{self.agv_id}", self.agv_id)
 
         self._total_paused_time = 0.0
         self._pause_start = None
@@ -164,20 +172,23 @@ class AGVManager(BehaviorScript):
         self._log(f"Initialized AGV_{self.agv_id}, prim valid: {self.prim.IsValid()}")
 
     def on_play(self):
+        """Start the simulation, set start time if not set."""
         if not hasattr(self, '_start_time'):
             self._start_time = time.time()
             self._total_paused_time = 0.0
-        settings.set(f"simulation/available_agv/{self.agv_id}", self.agv_id)
+        dms.set(f"simulation/available_agv/{self.agv_id}", self.agv_id)
 
     def on_pause(self):
+        """Pause the simulation, record pause start time."""
         self._pause_start = time.time()
         self.agv._moving = False
         self._log(f"AGV {self.agv_id} simulation paused")
 
     def on_stop(self):
+        """Stop the simulation, reset position, and clean up."""
         self.agv._moving = False
         self._log(f"AGV {self.agv_id} simulation stopped")
-        settings.set(f"simulation/available_agv/{self.agv_id}", self.agv_id)
+        dms.set(f"simulation/available_agv/{self.agv_id}", self.agv_id)
 
         origin_prim = self._stage.GetPrimAtPath(ORIGIN_POS)
         if origin_prim and origin_prim.IsValid():
@@ -197,12 +208,14 @@ class AGVManager(BehaviorScript):
         self.on_init()
 
     def on_destroy(self):
+        """Destroy the behavior, reset observers."""
         self.pallet_observer.reset()
         self.printer_observer.reset()
         self.stacker_observer.reset()
         self._log(f"AGV {self.agv_id} behavior destroyed")
 
     def on_update(self, current_time: float, delta_time: float):
+        """Update AGV position every frame if moving."""
         if not self.agv._cur_target:
             if self.agv._moving:
                     self._log(f"[ERROR] _moving is True but _cur_target is None, resetting _moving")
@@ -216,11 +229,12 @@ class AGVManager(BehaviorScript):
                 
 
     def _process_target_reached(self, target, assigned_agv):
+        """Process actions when AGV reaches target."""
         if self.agv.agv_id != assigned_agv:
             return
         self._log(f"AGV_{self.agv_id} reached at {target}_{self.agv.target}")
         if target == "stacker":
-            allocation_stacker = settings.get("simulation/allocation_stacker") or []
+            allocation_stacker = dms.get("simulation/allocation_stacker") or []
 
             if isinstance(allocation_stacker, int):
                 allocation_stacker = [allocation_stacker]
@@ -233,13 +247,13 @@ class AGVManager(BehaviorScript):
 
             else:
                 self.agv.drop_pallet(self.agv.has_pallet)
-                settings.set("simulation/completion_job",self.agv.processing_job)
+                dms.set("simulation/completion_job",self.agv.processing_job)
                 self.send_event_to_stacker(EVT_AGV_DROP_PALLET, self.agv.target, self.agv.has_pallet)
-                current_agv_list = settings.get("simulation/available_agv_list") or []
+                current_agv_list = dms.get("simulation/available_agv_list") or []
                 if self.agv.agv_id not in current_agv_list:
-                    current_agv_list.append(self.agv.agv_id)
-                    settings.set_int_array("simulation/available_agv_list", current_agv_list)
-                    settings.set(f"simulation/available_agv/{self.agv_id}", self.agv_id)
+                    current_agv_list.append(self.agv_id)
+                    dms.set_int_array("simulation/available_agv_list", current_agv_list)
+                    dms.set(f"simulation/available_agv/{self.agv_id}", self.agv_id)
                 self.agv.status = "idle"
                 self.agv.has_pallet = None
                 self.agv.processing_job = None
@@ -247,10 +261,10 @@ class AGVManager(BehaviorScript):
         elif target == "printer":
             if self.agv.has_pallet is not None:
                 self.agv.drop_pallet(self.agv.has_pallet)
-                current_agv_list = settings.get("simulation/available_agv_list") or []
+                current_agv_list = dms.get("simulation/available_agv_list") or []
                 if self.agv.agv_id not in current_agv_list:
-                    current_agv_list.append(self.agv.agv_id)
-                    settings.set_int_array("simulation/available_agv_list", current_agv_list)
+                    current_agv_list.append(self.agv_id)
+                    dms.set_int_array("simulation/available_agv_list", current_agv_list)
                 self.send_event_to_printer(EVT_LET_PRINTER_WORK, self.agv)
                 self.agv.has_pallet = None
                 self.agv.processing_job = None
@@ -263,6 +277,7 @@ class AGVManager(BehaviorScript):
             self.agv.status = "idle"
 
     def _inform_target_pos_to_agv(self, target, assigned_agv):
+        """Inform AGV of target position and initiate movement."""
         if self.agv.agv_id != assigned_agv:
             self._log(f"Ignoring event for AGV_{assigned_agv}")
             return
@@ -298,14 +313,17 @@ class AGVManager(BehaviorScript):
             self._log(f"Invalid target type: {target}")
 
     def _log(self, message: str):
+        """Log a message with simulation time."""
         print(f"{simulation_time(self)} [AGV]: {message}")
 
     def _retrieve_exposed_value(self, key, default: int = 0) -> int:
+        """Retrieve an exposed value from the prim."""
         full_path = f"{EXPOSED_ATTR_NS}:{self.BEHAVIOR_NS}:{key}"
         value = get_exposed_variable(self.prim, full_path)
         return value
 
     def _return_payload_of_event(self, event):
+        """Handle received events and return payload."""
         self._log(f"Received event {event.event_name}, payload: {event.payload}")
         payload = event.payload
         if event.event_name == EVT_ASSIGN_PALLET_TO_AGV:
@@ -345,6 +363,7 @@ class AGVManager(BehaviorScript):
             return target, assigned_agv
 
     def send_event_to_resource_assigner(self, event_name, agv):
+        """Send event to resource assigner."""
         self._log(f"Sending {event_name}: agv_id={agv.agv_id}, pallet_id={agv.has_pallet}, job_id={agv.processing_job}")
         event_dispatcher.dispatch_event(
             event_name=str(event_name),
@@ -356,6 +375,7 @@ class AGVManager(BehaviorScript):
         )
 
     def send_event_to_printer(self, event_name, agv):
+        """Send event to printer."""
         self._log(f"Sending {event_name}: agv_id={agv.agv_id}, pallet_id={agv.has_pallet}, job_id={agv.processing_job}, printer_id={agv.target}")
         event_dispatcher.dispatch_event(
             event_name=str(event_name),
@@ -368,6 +388,7 @@ class AGVManager(BehaviorScript):
         )
 
     def send_event_to_stacker(self, event_name, stacker_id, pallet_id):
+        """Send event to stacker."""
         self._log(f"Sending {event_name}: stacker_id={stacker_id}, pallet_id={pallet_id}")
         event_dispatcher.dispatch_event(
             event_name=str(event_name),
@@ -378,6 +399,7 @@ class AGVManager(BehaviorScript):
         )
 
     def get_event_from_dispatcher(self, event_name, callback_func):
+        """Subscribe to an event."""
         observer = event_dispatcher.observe_event(
             event_name=event_name,
             on_event=callback_func,
